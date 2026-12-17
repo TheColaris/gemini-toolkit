@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Gemini 工具箱：固定模型/思考等级 + 多选删除会话
 // @namespace    https://gemini.google.com/
-// @version      0.1.1
-// @description  1) 固定 Gemini 的模型与思考等级；2) 侧边栏多选会话并批量删除
+// @version      0.2.1
+// @description  1) 固定 Gemini 的模型与思考等级；2) 侧边栏多选/Shift 区间选择会话并批量删除；3) 右下角显示 5 小时/每周额度
 // @match        https://gemini.google.com/*
 // @run-at       document-idle
 // @grant        GM_getValue
@@ -12,6 +12,35 @@
 
 (function () {
   "use strict";
+  // 防重入:同一文档只运行一份(ego 注入/管理器重复注入保护)
+  if (window.__GTK_ACTIVE__) return;
+  window.__GTK_ACTIVE__ = true;
+
+  /* ===== 跨 world 单例租约 =====
+   * Tampermonkey(isolated world)与本脚本(main world 注入/普通 userscript)互相看不见 window 变量,
+   * 两实例会互相拆对方注入的 UI。用 documentElement 上的 DOM 属性当锁——两个 world 共享 DOM,都能看见。
+   * 后到者发现租约被占(3 秒内有心跳)则不启用多选 UI,只保留无冲突的额度条/固定模型。
+   */
+  const LEASE_KEY = "data-gtk-lease";
+  const HEARTBEAT_MS = 3000;
+  const now = () => Date.now();
+  let iOwnLease = false;
+  function tryAcquireLease() {
+    const root = document.documentElement;
+    const raw = root.getAttribute(LEASE_KEY);
+    if (raw) {
+      const t = parseInt(raw, 10);
+      if (!isNaN(t) && now() - t < HEARTBEAT_MS + 1000) return false; // 别人持有且心跳新鲜
+    }
+    root.setAttribute(LEASE_KEY, String(now()));
+    iOwnLease = true;
+    return true;
+  }
+  function heartbeatLease() {
+    if (iOwnLease) document.documentElement.setAttribute(LEASE_KEY, String(now()));
+  }
+  setInterval(heartbeatLease, HEARTBEAT_MS);
+  heartbeatLease();
 
   /* ================= 基础工具 ================= */
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -181,8 +210,30 @@
   const NAV_SEL = 'mat-nav-list[aria-label="近期对话"]';
   const ITEM_SEL = 'gem-nav-list-item[data-test-id="conversation"]';
 
+  // 跨 world 单例:租约被另一实例持有(心跳新鲜)或页面上已存在别的实例注入的工具条
+  // (旧版本没有租约概念,只能靠 DOM 痕迹识别)时,本实例不启用多选 UI,
+  // 只保留固定模型与额度条(两者不注入侧边栏 DOM,无冲突)。
+  // 注意:evaluateLease 引用 toolbarEl,其声明在下方 —— 启动调用统一放在 IIFE 尾部。
+  let leaseDenied = false;
+  function foreignToolbarPresent() {
+    // 我还没注入时,页面上任何 .gtk-toolbar 都是别人家的
+    return !!document.querySelector(".gtk-toolbar");
+  }
+  function evaluateLease() {
+    if (toolbarEl && toolbarEl.isConnected) return; // 已在位,不反复横跳
+    if (!tryAcquireLease() || foreignToolbarPresent()) {
+      leaseDenied = true;
+      return;
+    }
+    if (leaseDenied) {
+      leaseDenied = false;
+      scheduleSync();
+    }
+  }
   let selectMode = false;
   const selected = new Set();
+  let lastCheckedId = null; // Shift 区间选择的锚点
+  let pendingShift = false; // change 事件拿不到 shiftKey,由 click 捕获阶段记录
   let toolbarEl = null;
   let toolbarSig = "";
   let progressText = "";
@@ -199,6 +250,14 @@
     gem-nav-list-item.gtk-selectable > a { padding-left:30px !important; }
     gem-nav-list-item.gtk-selectable .gtk-check { position:absolute; left:8px; top:50%; transform:translateY(-50%); display:flex; align-items:center; justify-content:center; width:18px; height:18px; z-index:2; cursor:pointer; }
     gem-nav-list-item.gtk-selectable .gtk-check input { margin:0; width:14px; height:14px; accent-color:#1a73e8; cursor:pointer; }
+    .gtk-quotas { position:fixed; right:12px; bottom:12px; z-index:2147482000; display:flex; flex-direction:column; gap:5px; font:12px/1.4 system-ui,sans-serif; background:Canvas; color:CanvasText; border:1px solid rgba(128,128,128,.35); border-radius:10px; padding:8px 12px; box-shadow:0 4px 16px rgba(0,0,0,.18); opacity:.95; }
+    .gtk-quota { display:flex; align-items:center; gap:6px; }
+    .gtk-quota .gtk-qlabel { min-width:58px; opacity:.85; }
+    .gtk-quota .gtk-qbar { position:relative; width:86px; height:5px; border-radius:3px; background:rgba(128,128,128,.25); overflow:hidden; }
+    .gtk-quota .gtk-qfill { position:absolute; top:0; bottom:0; left:0; width:0%; background:#1a73e8; border-radius:3px; }
+    .gtk-quota.gtk-low .gtk-qfill { background:#d93025; }
+    .gtk-quota .gtk-qremain { min-width:44px; text-align:right; font-variant-numeric:tabular-nums; }
+    .gtk-quotas .gtk-qhint { opacity:.6; }
     .gtk-modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:2147483000; }
     .gtk-modal { background:Canvas; color:CanvasText; border-radius:12px; padding:16px 18px; min-width:260px; max-width:420px; box-shadow:0 8px 30px rgba(0,0,0,.35); font:14px/1.5 system-ui,sans-serif; }
     .gtk-modal h3 { margin:0 0 8px; font-size:15px; }
@@ -210,6 +269,10 @@
   document.head.appendChild(styleEl);
 
   function updateToolbar(force) {
+    // 清掉游离/重复的旧工具条
+    for (const el of document.querySelectorAll(".gtk-toolbar")) {
+      if (el !== toolbarEl) el.remove();
+    }
     if (!toolbarEl || !toolbarEl.isConnected) {
       toolbarEl = document.createElement("div");
       toolbarEl.className = "gtk-toolbar";
@@ -267,13 +330,6 @@
     updateToolbar();
   }
 
-  function toggleSelect(id) {
-    if (!id) return;
-    if (selected.has(id)) selected.delete(id);
-    else selected.add(id);
-    syncItems();
-  }
-
   function onToolbarClick(e) {
     const btn = e.target.closest("button[data-act]");
     if (!btn || btn.disabled) return;
@@ -300,6 +356,27 @@
     }
   }
 
+  // 按可见顺序取当前已加载的会话 id 列表
+  function loadedIds() {
+    return [...document.querySelectorAll(ITEM_SEL)].map((it) => it.getAttribute("data-conversation-id"));
+  }
+  // Shift 区间选择：从锚点 lastCheckedId 到 id 之间全部设为 target 状态
+  function rangeSelect(id, targetOn) {
+    const ids = loadedIds();
+    const i1 = ids.indexOf(lastCheckedId);
+    const i2 = ids.indexOf(id);
+    if (i1 === -1 || i2 === -1) {
+      if (targetOn) selected.add(id);
+      else selected.delete(id);
+      return;
+    }
+    const [a, b] = i1 < i2 ? [i1, i2] : [i2, i1];
+    for (let i = a; i <= b; i++) {
+      if (targetOn) selected.add(ids[i]);
+      else selected.delete(ids[i]);
+    }
+  }
+
   // 选择模式下点击整行 = 勾选/取消（不跳转会话）
   document.addEventListener(
     "click",
@@ -307,10 +384,20 @@
       if (!selectMode || deleting) return;
       const item = e.target.closest ? e.target.closest(ITEM_SEL) : null;
       if (!item) return;
-      if (e.target.closest(".gtk-check")) return; // 让 checkbox 自己处理
+      if (e.target.closest(".gtk-check")) {
+        // checkbox 点击:change 事件拿不到 shiftKey,先记下来
+        pendingShift = e.shiftKey;
+        return; // 让 checkbox 自己处理
+      }
       e.preventDefault();
       e.stopPropagation();
-      toggleSelect(item.getAttribute("data-conversation-id"));
+      const id = item.getAttribute("data-conversation-id");
+      const turnOn = !selected.has(id);
+      if (e.shiftKey && lastCheckedId) rangeSelect(id, turnOn);
+      else if (turnOn) selected.add(id);
+      else selected.delete(id);
+      lastCheckedId = id;
+      syncItems();
     },
     true
   );
@@ -323,9 +410,13 @@
       const item = t.closest(ITEM_SEL);
       if (!item) return;
       const id = item.getAttribute("data-conversation-id");
-      if (t.checked) selected.add(id);
+      const shift = pendingShift;
+      pendingShift = false;
+      if (shift && lastCheckedId) rangeSelect(id, t.checked);
+      else if (t.checked) selected.add(id);
       else selected.delete(id);
-      updateToolbar();
+      lastCheckedId = id;
+      syncItems();
     },
     true
   );
@@ -441,6 +532,86 @@
     }
   }
 
+  /* ================= 功能三：右下角额度小条 ================= */
+  // 数据源:/usage 页 HTML 内嵌的 pools JSON(BOQ 转义,反斜杠层数不定,用宽松正则)
+  const QUOTA_REFRESH_MS = 5 * 60 * 1000; // 每 5 分钟拉一次
+  let quotaEl = null;
+  let quotaTimer = null;
+
+  async function fetchQuotas() {
+    try {
+      const html = await fetch("/usage", { credentials: "include" }).then((r) => r.text());
+      const poolRe =
+        /poolType[\\]*" *: *[\\]*" *(GXU_WEEKLY|GXU_FIVE_HOURLY|BOUNDED_CAP_DAILY)[\\]*" *, *[\\]*"percentageUsed[\\]*" *: *([0-9.]+)/g;
+      const found = {};
+      let m;
+      while ((m = poolRe.exec(html)) !== null) {
+        const seg = html.slice(m.index, m.index + 400);
+        const cr = seg.match(/remainingCredits[\\]*" *: *[\\]*" *([0-9]+)/);
+        const rf = seg.match(/windowRefreshesAt[\\]*" *: *[\\]*" *([^"\\]+)/);
+        const rec = { pct: parseFloat(m[2]), credits: cr ? parseInt(cr[1], 10) : null, refresh: rf ? rf[1] : null };
+        // 同类型可能出现两次(转义层级不同的两份快照),取百分比更大的一份(更"新"的用量)
+        if (!found[m[1]] || rec.pct > found[m[1]].pct) found[m[1]] = rec;
+      }
+      return found;
+    } catch (e) {
+      return null;
+    }
+  }
+  function fmtReset(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    const now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    const hm = d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    if (sameDay) return hm;
+    return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  }
+  function renderQuotas(found) {
+    // 清掉游离/重复的旧额度条
+    for (const el of document.querySelectorAll(".gtk-quotas")) {
+      if (el !== quotaEl) el.remove();
+    }
+    if (!quotaEl || !quotaEl.isConnected) {
+      quotaEl = h("div", { class: "gtk-quotas" });
+      document.body.appendChild(quotaEl);
+    }
+    quotaEl.replaceChildren();
+    if (!found) {
+      quotaEl.appendChild(h("div", { class: "gtk-quota gtk-qhint" }, "额度获取失败"));
+      return;
+    }
+    const rows = [
+      { label: "5小时", rec: found.GXU_FIVE_HOURLY },
+      { label: "每周", rec: found.GXU_WEEKLY },
+    ];
+    for (const { label, rec } of rows) {
+      if (!rec) continue;
+      const pct = Math.round(rec.pct * 100);
+      const reset = rec.refresh ? ` 重置 ${fmtReset(rec.refresh)}` : "";
+      const row = h("div", { class: "gtk-quota" + (pct >= 90 ? " gtk-low" : "") });
+      row.appendChild(h("span", { class: "gtk-qlabel" }, label));
+      const bar = h("span", { class: "gtk-qbar" });
+      bar.appendChild(h("span", { class: "gtk-qfill" }));
+      row.appendChild(bar);
+      row.querySelector(".gtk-qfill").style.width = pct + "%";
+      const txt = `已用 ${pct}%${reset}`;
+      row.appendChild(h("span", { class: "gtk-qremain" }, txt));
+      row.title = rec.credits != null ? `剩余额度 ${rec.credits}` : label;
+      quotaEl.appendChild(row);
+    }
+    if (!quotaEl.childElementCount) quotaEl.appendChild(h("div", { class: "gtk-quota gtk-qhint" }, "暂无额度数据"));
+  }
+  async function refreshQuotas() {
+    renderQuotas(await fetchQuotas());
+  }
+  function scheduleQuotas() {
+    refreshQuotas();
+    if (quotaTimer) clearInterval(quotaTimer);
+    quotaTimer = setInterval(refreshQuotas, QUOTA_REFRESH_MS);
+  }
+
   /* ================= 设置面板 ================= */
   function openSettings() {
     showModal((box, close) => {
@@ -495,6 +666,7 @@
     moTimer = setTimeout(() => {
       moTimer = null;
       try {
+        if (leaseDenied) return; // 租约在另一实例手里,不注入多选 UI
         updateToolbar();
         syncItems();
       } catch (e) {}
@@ -502,5 +674,8 @@
   }
   const mo = new MutationObserver(scheduleSync);
   mo.observe(document.body, { childList: true, subtree: true });
+  evaluateLease(); // 先判租约(决定 leaseDenied),再启动同步与定时重查
+  setInterval(evaluateLease, 5000);
   scheduleSync();
+  scheduleQuotas();
 })();
