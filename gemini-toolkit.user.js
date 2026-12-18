@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini 工具箱：固定模型/思考等级 + 多选删除会话
 // @namespace    https://gemini.google.com/
-// @version      0.3.0
+// @version      0.3.1
 // @description  1) 固定 Gemini 的模型与思考等级；2) 侧边栏多选/Shift 区间选择会话并批量删除；3) 右下角竖向额度卡（倒计时/点击看用量/≥90% 通知）；4) 输入框上方提示词模板快捷条
 // @match        https://gemini.google.com/*
 // @updateURL    https://raw.githubusercontent.com/TheColaris/gemini-toolkit/main/gemini-toolkit.user.js
@@ -144,6 +144,23 @@
     btn.click();
     return await waitFor(visibleModeMenu, 2000);
   }
+  // 关闭脚本自己打开的模式菜单：找菜单项失败时兜底，不能把菜单留在屏幕上（否则每 1.5s 被重新打开，页面像卡死）
+  async function closeModeMenu() {
+    if (!visibleModeMenu()) return;
+    try {
+      const ae = document.activeElement;
+      if (ae && ae.dispatchEvent) {
+        ae.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+      }
+    } catch (e) {}
+    await sleep(120);
+    if (!visibleModeMenu()) return;
+    const btn = document.querySelector(MODE_BTN);
+    if (btn) btn.click(); // 菜单触发器，再点一次收起
+    await sleep(120);
+    if (visibleModeMenu()) document.body.click();
+    await sleep(120);
+  }
   async function applyMode(key) {
     const menu = await openModeMenu();
     if (!menu) return false;
@@ -152,7 +169,10 @@
       const t = (it.innerText || "").replace(/\s+/g, " ");
       return t.includes(info.match) || t.includes(info.label);
     });
-    if (!item) return false;
+    if (!item) {
+      await closeModeMenu();
+      return false;
+    }
     item.click();
     await sleep(500);
     return true;
@@ -163,7 +183,10 @@
     const entry = [...menu.querySelectorAll("gem-menu-item")].find((it) =>
       (it.innerText || "").includes("思考等级")
     );
-    if (!entry) return false;
+    if (!entry) {
+      await closeModeMenu(); // 任务模式等场景没有思考等级入口
+      return false;
+    }
     entry.click();
     await sleep(400);
     const opt = await waitFor(
@@ -174,15 +197,20 @@
         }),
       1500
     );
-    if (!opt) return false;
+    if (!opt) {
+      await closeModeMenu();
+      return false;
+    }
     opt.click();
     await sleep(400);
     return true;
   }
 
   let pinRunning = false;
+  let pinRetryAfter = 0; // 固定失败后的冷却，避免菜单被反复打开/关闭
   async function ensurePinned() {
     if (pinRunning) return;
+    if (Date.now() < pinRetryAfter) return;
     if (visibleModeMenu()) return; // 用户/脚本正开着菜单，不打扰
     const btn = document.querySelector(MODE_BTN);
     const cur = parseCurrent(btn);
@@ -190,16 +218,20 @@
     const wantMode = cfg.mode;
     const wantLevel = cfg.thinking;
     const modeOk = modeMatches(cur.mode, wantMode);
-    const levelOk = !wantLevel || cur.level === wantLevel;
+    // 任务模式下没有思考等级（aria 里不带等级、菜单里也没有「思考等级」入口）→ 只固定模型，别去动等级
+    const levelApplicable = !!cur.level;
+    const levelOk = !wantLevel || !levelApplicable || cur.level === wantLevel;
     if (modeOk && levelOk) return;
 
     pinRunning = true;
+    let ok = true;
     try {
-      if (!modeOk) await applyMode(wantMode);
+      if (!modeOk) ok = await applyMode(wantMode);
       const cur2 = parseCurrent(document.querySelector(MODE_BTN));
-      if (wantLevel && cur2 && cur2.level !== wantLevel) await applyLevel(wantLevel);
+      if (ok && wantLevel && cur2 && cur2.level && cur2.level !== wantLevel) ok = await applyLevel(wantLevel);
     } finally {
       pinRunning = false;
+      if (!ok) pinRetryAfter = Date.now() + 30000;
     }
   }
 
