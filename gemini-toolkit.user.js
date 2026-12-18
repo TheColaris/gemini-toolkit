@@ -4,6 +4,8 @@
 // @version      0.3.0
 // @description  1) 固定 Gemini 的模型与思考等级；2) 侧边栏多选/Shift 区间选择会话并批量删除；3) 右下角竖向额度卡（倒计时/点击看用量/≥90% 通知）；4) 输入框上方提示词模板快捷条
 // @match        https://gemini.google.com/*
+// @updateURL    https://raw.githubusercontent.com/TheColaris/gemini-toolkit/main/gemini-toolkit.user.js
+// @downloadURL  https://raw.githubusercontent.com/TheColaris/gemini-toolkit/main/gemini-toolkit.user.js
 // @run-at       document-idle
 // @grant        GM_getValue
 // @grant        GM_setValue
