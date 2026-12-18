@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini 工具箱：固定模型/思考等级 + 多选删除会话
 // @namespace    https://gemini.google.com/
-// @version      0.3.1
+// @version      0.3.2
 // @description  1) 固定 Gemini 的模型与思考等级；2) 侧边栏多选/Shift 区间选择会话并批量删除；3) 右下角竖向额度卡（倒计时/点击看用量/≥90% 通知）；4) 输入框上方提示词模板快捷条
 // @match        https://gemini.google.com/*
 // @updateURL    https://raw.githubusercontent.com/TheColaris/gemini-toolkit/main/gemini-toolkit.user.js
@@ -206,6 +206,16 @@
     return true;
   }
 
+  // 输入区分段按钮「任务」(data-value=40)选中 = 任务模式,该模式没有思考等级入口。
+  // 不能靠 aria 里带不带等级来判断:对话模式刚加载或等级未设时 aria 同样不带等级。
+  function inTaskMode() {
+    const seg = document.querySelector('gem-segmented-button[data-value="40"]');
+    if (!seg) return false;
+    return (
+      seg.className.includes("gem-segmented-button-selected") ||
+      !!seg.querySelector('button[aria-pressed="true"]')
+    );
+  }
   let pinRunning = false;
   let pinRetryAfter = 0; // 固定失败后的冷却，避免菜单被反复打开/关闭
   async function ensurePinned() {
@@ -218,8 +228,7 @@
     const wantMode = cfg.mode;
     const wantLevel = cfg.thinking;
     const modeOk = modeMatches(cur.mode, wantMode);
-    // 任务模式下没有思考等级（aria 里不带等级、菜单里也没有「思考等级」入口）→ 只固定模型，别去动等级
-    const levelApplicable = !!cur.level;
+    const levelApplicable = !inTaskMode();
     const levelOk = !wantLevel || !levelApplicable || cur.level === wantLevel;
     if (modeOk && levelOk) return;
 
@@ -228,7 +237,7 @@
     try {
       if (!modeOk) ok = await applyMode(wantMode);
       const cur2 = parseCurrent(document.querySelector(MODE_BTN));
-      if (ok && wantLevel && cur2 && cur2.level && cur2.level !== wantLevel) ok = await applyLevel(wantLevel);
+      if (ok && wantLevel && !inTaskMode() && cur2 && cur2.level !== wantLevel) ok = await applyLevel(wantLevel);
     } finally {
       pinRunning = false;
       if (!ok) pinRetryAfter = Date.now() + 30000;
