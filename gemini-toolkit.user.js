@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Gemini 工具箱：固定模型/思考等级 + 多选删除会话
 // @namespace    https://gemini.google.com/
-// @version      0.2.2
-// @description  1) 固定 Gemini 的模型与思考等级；2) 侧边栏多选/Shift 区间选择会话并批量删除；3) 右下角显示 5 小时/每周额度
+// @version      0.3.0
+// @description  1) 固定 Gemini 的模型与思考等级；2) 侧边栏多选/Shift 区间选择会话并批量删除；3) 右下角竖向额度卡（倒计时/点击看用量/≥90% 通知）；4) 输入框上方提示词模板快捷条
 // @match        https://gemini.google.com/*
 // @run-at       document-idle
 // @grant        GM_getValue
@@ -100,7 +100,7 @@
     { key: "Carbon", label: "代码和复杂工作", match: "Carbon" },
   ];
   const LEVELS = ["低", "中", "高"];
-  const DEFAULT_CFG = { mode: "Neon", thinking: "高" };
+  const DEFAULT_CFG = { mode: "Neon", thinking: "高", notify: false };
   let cfg = Object.assign({}, DEFAULT_CFG, store.get("cfg", {}));
 
   function modeInfo(key) {
@@ -249,21 +249,42 @@
     gem-nav-list-item.gtk-selectable > a { padding-left:30px !important; }
     gem-nav-list-item.gtk-selectable .gtk-check { position:absolute; left:8px; top:50%; transform:translateY(-50%); display:flex; align-items:center; justify-content:center; width:18px; height:18px; z-index:2; cursor:pointer; }
     gem-nav-list-item.gtk-selectable .gtk-check input { margin:0; width:14px; height:14px; accent-color:#1a73e8; cursor:pointer; }
-    .gtk-quotas { position:fixed; right:12px; bottom:12px; z-index:2147482000; display:flex; flex-direction:column; gap:5px; font:12px/1.4 system-ui,sans-serif; background:Canvas; color:CanvasText; border:1px solid rgba(128,128,128,.35); border-radius:10px; padding:8px 12px; box-shadow:0 4px 16px rgba(0,0,0,.18); opacity:.95; }
-    .gtk-quota { display:flex; align-items:center; gap:6px; }
-    .gtk-quota .gtk-qlabel { min-width:58px; opacity:.85; }
-    .gtk-quota .gtk-qbar { position:relative; width:86px; height:5px; border-radius:3px; background:rgba(128,128,128,.25); overflow:hidden; }
-    .gtk-quota .gtk-qfill { position:absolute; top:0; bottom:0; left:0; width:0%; background:#1a73e8; border-radius:3px; }
+    .gtk-quotas { position:fixed; right:12px; bottom:12px; z-index:2147482000; display:flex; flex-direction:column; width:132px; box-sizing:border-box; padding:8px 10px; font:11px/1.35 system-ui,sans-serif; background:Canvas; color:CanvasText; border:1px solid rgba(128,128,128,.28); border-radius:12px; box-shadow:0 2px 10px rgba(0,0,0,.16); opacity:.92; text-decoration:none; cursor:pointer; transition:opacity .15s, box-shadow .15s; }
+    .gtk-quotas:hover { opacity:1; box-shadow:0 4px 16px rgba(0,0,0,.24); }
+    .gtk-quota { display:flex; flex-direction:column; gap:4px; }
+    .gtk-qhead { display:flex; align-items:baseline; justify-content:space-between; gap:6px; }
+    .gtk-qlabel { opacity:.65; }
+    .gtk-qpct { font-weight:600; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .gtk-qused { font-weight:400; font-size:10px; opacity:.55; margin-right:2px; }
+    .gtk-qbar { position:relative; height:4px; border-radius:2px; background:rgba(128,128,128,.22); overflow:hidden; }
+    .gtk-qfill { position:absolute; top:0; bottom:0; left:0; width:0%; background:#1a73e8; border-radius:2px; transition:width .3s; }
     .gtk-quota.gtk-low .gtk-qfill { background:#d93025; }
-    .gtk-quota .gtk-qremain { min-width:44px; text-align:right; font-variant-numeric:tabular-nums; }
+    .gtk-quota.gtk-low .gtk-qpct { color:#d93025; }
+    .gtk-qreset { font-size:10px; opacity:.55; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .gtk-qsep { height:1px; background:rgba(128,128,128,.18); margin:6px 0; }
     .gtk-quotas .gtk-qhint { opacity:.6; }
+    @media (prefers-color-scheme: dark) { .gtk-qfill { background:#8ab4f8; } }
+    .gtk-promptbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:0 2px 8px; }
+    .gtk-pchip { font:12px/1.6 system-ui,sans-serif; padding:2px 10px; border-radius:999px; border:1px solid rgba(128,128,128,.35); background:transparent; color:inherit; cursor:pointer; max-width:220px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .gtk-pchip:hover { background:rgba(128,128,128,.15); }
+    .gtk-pchip.gtk-padd { border-style:dashed; opacity:.75; }
     .gtk-modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:2147483000; }
     .gtk-modal { background:Canvas; color:CanvasText; border-radius:12px; padding:16px 18px; min-width:260px; max-width:420px; box-shadow:0 8px 30px rgba(0,0,0,.35); font:14px/1.5 system-ui,sans-serif; }
     .gtk-modal h3 { margin:0 0 8px; font-size:15px; }
     .gtk-modal p { margin:0 0 10px; opacity:.85; font-size:13px; word-break:break-all; }
     .gtk-modal .gtk-row { display:flex; align-items:center; gap:8px; margin:8px 0; }
+    .gtk-modal .gtk-row label { font-size:13px; cursor:pointer; }
+    .gtk-modal input[type="checkbox"] { margin:0; accent-color:#1a73e8; }
     .gtk-modal select { font:inherit; padding:2px 6px; }
     .gtk-modal .gtk-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+    .gtk-modal.gtk-wide { width:min(520px, 92vw); max-width:none; max-height:80vh; overflow:auto; }
+    .gtk-plist { display:flex; flex-direction:column; gap:8px; max-height:46vh; overflow:auto; margin:8px 0; }
+    .gtk-prow { display:flex; flex-direction:column; gap:6px; padding:8px; border:1px solid rgba(128,128,128,.25); border-radius:8px; }
+    .gtk-prowhead { display:flex; gap:6px; align-items:center; }
+    .gtk-prowhead input { flex:1; }
+    .gtk-prow input, .gtk-prow textarea { font:13px/1.4 system-ui,sans-serif; padding:4px 6px; border:1px solid rgba(128,128,128,.4); border-radius:6px; background:transparent; color:inherit; box-sizing:border-box; }
+    .gtk-prow input { width:100%; }
+    .gtk-prow textarea { width:100%; min-height:52px; resize:vertical; }
   `;
   document.head.appendChild(styleEl);
 
@@ -531,11 +552,19 @@
     }
   }
 
-  /* ================= 功能三：右下角额度小条 ================= */
+  /* ================= 功能三：右下角竖向额度卡 ================= */
   // 数据源:/usage 页 HTML 内嵌的 pools JSON(BOQ 转义,反斜杠层数不定,用宽松正则)
   const QUOTA_REFRESH_MS = 5 * 60 * 1000; // 每 5 分钟拉一次
+  const QUOTA_TICK_MS = 30 * 1000; // 倒计时每 30 秒重画
+  const QUOTA_POOLS = [
+    { key: "GXU_FIVE_HOURLY", label: "5小时" },
+    { key: "GXU_WEEKLY", label: "每周" },
+  ];
   let quotaEl = null;
   let quotaTimer = null;
+  let quotaTickTimer = null;
+  let lastQuotas = null;
+  const quotaNotified = {}; // 已通知过的 pool|reset 组合，避免重复弹桌面通知
 
   async function fetchQuotas() {
     try {
@@ -567,13 +596,55 @@
     if (sameDay) return hm;
     return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
   }
+  // 距重置还剩多久："1小时22分后重置" / "3天2小时后重置"
+  function fmtCountdown(iso) {
+    if (!iso) return "";
+    const t = new Date(iso).getTime();
+    if (isNaN(t)) return "";
+    const ms = t - Date.now();
+    if (ms <= 0) return "即将重置";
+    const min = Math.floor(ms / 60000);
+    if (min < 1) return "1 分钟内重置";
+    if (min < 60) return `${min} 分钟后重置`;
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    if (h < 24) return m ? `${h} 小时 ${m} 分后重置` : `${h} 小时后重置`;
+    const d = Math.floor(h / 24);
+    const hh = h % 24;
+    return hh ? `${d} 天 ${hh} 小时后重置` : `${d} 天后重置`;
+  }
+  function maybeNotifyQuota(found) {
+    if (!cfg.notify) return;
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    for (const { key, label } of QUOTA_POOLS) {
+      const rec = found[key];
+      if (!rec) continue;
+      const pct = Math.round(rec.pct * 100);
+      if (pct < 90) continue;
+      const sig = key + "|" + (rec.refresh || "");
+      if (quotaNotified[sig]) continue;
+      quotaNotified[sig] = true;
+      try {
+        new Notification("Gemini 额度提醒", {
+          body: `${label}额度已用 ${pct}%${rec.refresh ? "，" + fmtReset(rec.refresh) + " 重置" : ""}`,
+          tag: "gtk-quota-" + key,
+        });
+      } catch (e) {}
+    }
+  }
   function renderQuotas(found) {
-    // 清掉游离/重复的旧额度条
+    // 清掉游离/重复的旧额度卡
     for (const el of document.querySelectorAll(".gtk-quotas")) {
       if (el !== quotaEl) el.remove();
     }
     if (!quotaEl || !quotaEl.isConnected) {
-      quotaEl = h("div", { class: "gtk-quotas" });
+      quotaEl = h("a", {
+        class: "gtk-quotas",
+        href: "/usage",
+        target: "_blank",
+        rel: "noopener",
+        title: "点击查看用量详情",
+      });
       document.body.appendChild(quotaEl);
     }
     quotaEl.replaceChildren();
@@ -581,34 +652,196 @@
       quotaEl.appendChild(h("div", { class: "gtk-quota gtk-qhint" }, "额度获取失败"));
       return;
     }
-    const rows = [
-      { label: "5小时", rec: found.GXU_FIVE_HOURLY },
-      { label: "每周", rec: found.GXU_WEEKLY },
-    ];
-    for (const { label, rec } of rows) {
+    let first = true;
+    for (const { key, label } of QUOTA_POOLS) {
+      const rec = found[key];
       if (!rec) continue;
       const pct = Math.round(rec.pct * 100);
-      const reset = rec.refresh ? ` 重置 ${fmtReset(rec.refresh)}` : "";
-      const row = h("div", { class: "gtk-quota" + (pct >= 90 ? " gtk-low" : "") });
-      row.appendChild(h("span", { class: "gtk-qlabel" }, label));
-      const bar = h("span", { class: "gtk-qbar" });
-      bar.appendChild(h("span", { class: "gtk-qfill" }));
-      row.appendChild(bar);
-      row.querySelector(".gtk-qfill").style.width = pct + "%";
-      const txt = `已用 ${pct}%${reset}`;
-      row.appendChild(h("span", { class: "gtk-qremain" }, txt));
-      row.title = rec.credits != null ? `剩余额度 ${rec.credits}` : label;
-      quotaEl.appendChild(row);
+      if (!first) quotaEl.appendChild(h("div", { class: "gtk-qsep" }));
+      first = false;
+      const block = h("div", { class: "gtk-quota" + (pct >= 90 ? " gtk-low" : "") });
+      const head = h("div", { class: "gtk-qhead" });
+      head.appendChild(h("span", { class: "gtk-qlabel" }, label));
+      const pctEl = h("span", { class: "gtk-qpct" });
+      pctEl.appendChild(h("span", { class: "gtk-qused" }, "已用"));
+      pctEl.appendChild(document.createTextNode(pct + "%"));
+      head.appendChild(pctEl);
+      block.appendChild(head);
+      const bar = h("div", { class: "gtk-qbar" });
+      const fill = h("span", { class: "gtk-qfill" });
+      fill.style.width = pct + "%";
+      bar.appendChild(fill);
+      block.appendChild(bar);
+      const resetTxt = rec.refresh ? fmtCountdown(rec.refresh) : "";
+      if (resetTxt) block.appendChild(h("div", { class: "gtk-qreset" }, resetTxt));
+      block.title = [rec.credits != null ? `剩余额度 ${rec.credits}` : "", rec.refresh ? `重置时间 ${fmtReset(rec.refresh)}` : ""]
+        .filter(Boolean)
+        .join(" · ");
+      quotaEl.appendChild(block);
     }
     if (!quotaEl.childElementCount) quotaEl.appendChild(h("div", { class: "gtk-quota gtk-qhint" }, "暂无额度数据"));
   }
   async function refreshQuotas() {
-    renderQuotas(await fetchQuotas());
+    const found = await fetchQuotas();
+    if (found) {
+      lastQuotas = found;
+      renderQuotas(found);
+      maybeNotifyQuota(found);
+    } else if (!lastQuotas) {
+      renderQuotas(null);
+    }
   }
   function scheduleQuotas() {
     refreshQuotas();
     if (quotaTimer) clearInterval(quotaTimer);
     quotaTimer = setInterval(refreshQuotas, QUOTA_REFRESH_MS);
+    if (quotaTickTimer) clearInterval(quotaTickTimer);
+    quotaTickTimer = setInterval(() => {
+      if (lastQuotas) renderQuotas(lastQuotas); // 只重画倒计时，不重新拉数据
+    }, QUOTA_TICK_MS);
+  }
+
+  /* ================= 功能四：提示词模板快捷条 ================= */
+  let promptBarEl = null;
+  let promptBarSig = "";
+
+  function getPrompts() {
+    const v = store.get("prompts", []);
+    if (!Array.isArray(v)) return [];
+    return v.filter((p) => p && typeof p.name === "string" && typeof p.text === "string" && p.name.trim() && p.text.trim());
+  }
+  function findEditor() {
+    return (
+      document.querySelector('div[contenteditable="true"][aria-label*="输入提示"]') ||
+      document.querySelector("rich-textarea .ql-editor") ||
+      document.querySelector('div[contenteditable="true"][role="textbox"]')
+    );
+  }
+  // 把模板文本追加到输入框末尾（走 execCommand 触发 Quill/Angular 的 input 事件同步状态）
+  function insertPromptText(text) {
+    const ed = findEditor();
+    if (!ed) return false;
+    ed.focus();
+    try {
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(ed);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch (e) {}
+    const payload = (ed.textContent || "").trim() ? "\n" + text : text;
+    let ok = false;
+    try {
+      ok = document.execCommand("insertText", false, payload);
+    } catch (e) {}
+    if (!ok) {
+      try {
+        const sel = window.getSelection();
+        if (!sel.rangeCount) return false;
+        const range = sel.getRangeAt(0);
+        const tn = document.createTextNode(payload);
+        range.insertNode(tn);
+        range.setStartAfter(tn);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        ed.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: payload }));
+        ok = true;
+      } catch (e) {
+        return false;
+      }
+    }
+    return ok;
+  }
+
+  function openPromptManager() {
+    showModal((box, close) => {
+      box.classList.add("gtk-wide");
+      box.appendChild(h("h3", null, "提示词模板"));
+      box.appendChild(h("p", null, "点击快捷条上的模板按钮，会把内容追加到输入框末尾。"));
+      const list = h("div", { class: "gtk-plist" });
+      const addRow = (name = "", text = "") => {
+        const row = h("div", { class: "gtk-prow" });
+        const head = h("div", { class: "gtk-prowhead" });
+        const inName = h("input", { type: "text", placeholder: "名称（显示在快捷条上）", maxlength: "24" });
+        inName.value = name;
+        const bDel = h("button", { class: "gtk-btn gtk-danger" }, "删除");
+        bDel.onclick = () => row.remove();
+        head.append(inName, bDel);
+        const ta = h("textarea", { placeholder: "模板内容" });
+        ta.value = text;
+        row.append(head, ta);
+        list.appendChild(row);
+      };
+      getPrompts().forEach((p) => addRow(p.name, p.text));
+      box.appendChild(list);
+      const bAdd = h("button", { class: "gtk-btn" }, "＋ 添加模板");
+      bAdd.onclick = () => {
+        addRow();
+        list.lastElementChild?.querySelector("input")?.focus();
+      };
+      box.appendChild(bAdd);
+      const actions = h("div", { class: "gtk-actions" });
+      const bCancel = h("button", { class: "gtk-btn" }, "取消");
+      bCancel.onclick = () => close(null);
+      const bSave = h("button", { class: "gtk-btn" }, "保存");
+      bSave.onclick = () => {
+        const out = [];
+        for (const row of list.querySelectorAll(".gtk-prow")) {
+          const name = row.querySelector("input").value.trim();
+          const text = row.querySelector("textarea").value.replace(/\s+$/, "");
+          if (name && text.trim()) out.push({ name, text });
+        }
+        store.set("prompts", out);
+        close(out);
+      };
+      actions.append(bCancel, bSave);
+      box.appendChild(actions);
+    }).then((saved) => {
+      if (saved) renderPromptBar(true);
+    });
+  }
+
+  function renderPromptBar(force) {
+    const cont = document.querySelector(".input-area-container");
+    if (!cont) {
+      if (promptBarEl) {
+        promptBarEl.remove();
+        promptBarEl = null;
+        promptBarSig = "";
+      }
+      return;
+    }
+    const prompts = getPrompts();
+    const sig = JSON.stringify(prompts);
+    const inPlace = promptBarEl && promptBarEl.isConnected && promptBarEl.parentElement === cont && cont.firstElementChild === promptBarEl;
+    if (!force && inPlace && sig === promptBarSig) return;
+    // 清掉游离/重复的旧快捷条
+    for (const el of document.querySelectorAll(".gtk-promptbar")) {
+      if (el !== promptBarEl) el.remove();
+    }
+    if (!promptBarEl) promptBarEl = h("div", { class: "gtk-promptbar" });
+    if (!inPlace) cont.insertBefore(promptBarEl, cont.firstChild);
+    promptBarSig = sig;
+    promptBarEl.replaceChildren();
+    for (const p of prompts) {
+      const b = h("button", { class: "gtk-pchip", type: "button" }, p.name);
+      b.title = p.text;
+      b.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        insertPromptText(p.text);
+      };
+      promptBarEl.appendChild(b);
+    }
+    const bAdd = h("button", { class: "gtk-pchip gtk-padd", type: "button" }, prompts.length ? "＋ 提示词" : "＋ 添加提示词");
+    bAdd.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openPromptManager();
+    };
+    promptBarEl.appendChild(bAdd);
   }
 
   /* ================= 设置面板 ================= */
@@ -635,16 +868,29 @@
       }
       rowLv.appendChild(selLv);
       box.appendChild(rowLv);
+      const rowNotify = h("div", { class: "gtk-row" });
+      const chkNotify = h("input", { type: "checkbox", id: "gtk-notify" });
+      chkNotify.checked = !!cfg.notify;
+      const lblNotify = h("label", { for: "gtk-notify" }, "额度 ≥90% 时桌面通知");
+      rowNotify.append(chkNotify, lblNotify);
+      box.appendChild(rowNotify);
       const actions = h("div", { class: "gtk-actions" });
       const bCancel = h("button", { class: "gtk-btn" }, "取消");
       bCancel.onclick = () => close(null);
       const bSave = h("button", { class: "gtk-btn" }, "保存");
       bSave.onclick = () => {
+        const notify = chkNotify.checked;
         cfg = {
           mode: selMode.value,
           thinking: selLv.value,
+          notify,
         };
         store.set("cfg", cfg);
+        if (notify && typeof Notification !== "undefined" && Notification.permission === "default") {
+          try {
+            Notification.requestPermission();
+          } catch (e) {}
+        }
         close(true);
         setTimeout(ensurePinned, 200);
       };
@@ -655,6 +901,7 @@
   try {
     if (typeof GM_registerMenuCommand === "function") {
       GM_registerMenuCommand("设置固定模型与思考等级", openSettings);
+      GM_registerMenuCommand("管理提示词模板", openPromptManager);
     }
   } catch (e) {}
 
@@ -665,9 +912,13 @@
     moTimer = setTimeout(() => {
       moTimer = null;
       try {
-        if (leaseDenied) return; // 租约在另一实例手里,不注入多选 UI
-        updateToolbar();
-        syncItems();
+        if (!leaseDenied) {
+          updateToolbar();
+          syncItems();
+        }
+      } catch (e) {}
+      try {
+        renderPromptBar(); // 快捷条不依赖租约：旧版实例没有此功能，不会冲突
       } catch (e) {}
     }, 120);
   }
