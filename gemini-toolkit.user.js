@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini 工具箱：固定模型/思考等级 + 多选删除会话
 // @namespace    https://gemini.google.com/
-// @version      0.2.1
+// @version      0.2.2
 // @description  1) 固定 Gemini 的模型与思考等级；2) 侧边栏多选/Shift 区间选择会话并批量删除；3) 右下角显示 5 小时/每周额度
 // @match        https://gemini.google.com/*
 // @run-at       document-idle
@@ -26,6 +26,7 @@
   const now = () => Date.now();
   let iOwnLease = false;
   function tryAcquireLease() {
+    if (iOwnLease) return true; // 已持有(心跳是自己的),不能判成「别人占用」
     const root = document.documentElement;
     const raw = root.getAttribute(LEASE_KEY);
     if (raw) {
@@ -225,10 +226,8 @@
       leaseDenied = true;
       return;
     }
-    if (leaseDenied) {
-      leaseDenied = false;
-      scheduleSync();
-    }
+    leaseDenied = false;
+    scheduleSync(); // 持有租约但工具条掉线:主动重建(不单靠 MutationObserver)
   }
   let selectMode = false;
   const selected = new Set();
